@@ -10,7 +10,7 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace FfxivMsqThai.Services;
 
 /// <summary>Where and how the game draws a line of dialogue, in screen pixels.</summary>
-/// <param name="Scale">The window's size setting, times the player's display scaling.</param>
+/// <param name="Scale">The window's size setting, times the player's display scaling, times how much larger this window's text is.</param>
 /// <param name="Across">0 left, 0.5 center, 1 right.</param>
 /// <param name="Down">0 top, 0.5 middle, 1 bottom.</param>
 /// <param name="TextColor">As ImGui wants it, fading included.</param>
@@ -24,8 +24,9 @@ public readonly record struct TextBox(
 /// </summary>
 public sealed unsafe class GameTextBox : IDisposable
 {
-    // The node that holds the line. TalkSubtitle has copies of it as a shadow.
-    private static readonly Dictionary<string, uint> TextNodes = new() { ["Talk"] = 3, ["TalkSubtitle"] = 2 };
+    // The node that holds the line, and how much larger than in a dialogue box to write it. TalkSubtitle has copies of the node
+    // as a shadow. It has no frame to stay inside, and the game's own size for it is hard to read on a large screen.
+    private static readonly Dictionary<string, (uint Node, float Larger)> TextNodes = new() { ["Talk"] = (3, 1f), ["TalkSubtitle"] = (2, 1.5f) };
 
     private readonly IAddonLifecycle _lifecycle;
     private readonly Func<string, bool> _hasThai;
@@ -55,11 +56,12 @@ public sealed unsafe class GameTextBox : IDisposable
         var addon = (AtkUnitBase*)args.Addon.Address;
         // Not IsVisible: that turns off when the window starts to fade out, and it is drawn until it has.
         if (!_hasThai(args.AddonName)) return;
-        var node = addon->GetNodeById(TextNodes[args.AddonName]);
+        var (id, larger) = TextNodes[args.AddonName];
+        var node = addon->GetNodeById(id);
         if (node == null || node->Type != NodeType.Text) return;
 
         var text = (AtkTextNode*)node;
-        var shown = Read(text, addon->Scale);
+        var shown = Read(text, addon->Scale * larger);
         if (shown == null) return;
         _box = shown;
 
