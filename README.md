@@ -48,7 +48,7 @@ https://raw.githubusercontent.com/monkeymc/FFXIVMSQThai/refs/heads/master/plugin
 ## หน้าตาในเกม
 ข้อความไทยอยู่ในกล่องบทพูดของเกมเอง และเปลี่ยนกรอบตามคนพูดเหมือนต้นฉบับ บรรทัดที่ยังไม่มีคำแปลจะแสดงเป็นภาษาอังกฤษ
 
-<img width="1810" height="2220" alt="กล่องบทพูดของเกมทั้ง 11 แบบพร้อมข้อความไทย" src="https://github.com/user-attachments/assets/d6b9c8bb-3596-4cf4-a6a1-10e4453003ee" />
+![บทพูดของ Meteion เป็นภาษาไทยในกล่องของเกม](images/dialogue.jpg)
 
 ## ปรับขนาดตัวหนังสือ
 พิมพ์ `/thf` ตามด้วยขนาด 10–60 ใน chat ค่าเริ่มต้นคือ 36 บทที่ยาวเกินกล่องจะย่อลงให้พอดีเอง
