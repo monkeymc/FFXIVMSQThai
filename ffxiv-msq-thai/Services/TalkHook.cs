@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
@@ -122,31 +123,19 @@ public sealed class TalkHook : IDisposable
 
         // ── Normalize key ─────────────────────────────────────────────────
         var displayEn = DialogueDictionary.NormalizeEnglishKey(textEn);
-        var fullName  = _objectTable.LocalPlayer?.Name.ToString() ?? string.Empty;
-        var firstName = !string.IsNullOrEmpty(fullName) ? fullName.Split(' ')[0] : string.Empty;
-        var surname   = !string.IsNullOrEmpty(fullName) ? fullName.Split(' ')[1] : string.Empty;
-
-        if (!string.IsNullOrEmpty(fullName) && displayEn.Contains(fullName))
-            displayEn = displayEn.Replace(fullName, "Forename Surname");
-        else if (!string.IsNullOrEmpty(firstName) && displayEn.Contains(firstName))
-            displayEn = displayEn.Replace(firstName, "Forename");
+        var player    = new PlayerName(_objectTable.LocalPlayer?.Name.ToString() ?? string.Empty);
 
         if (displayEn.Length == 0) { CurrentTokens = Array.Empty<string>(); return; }
 
         _log.Information($"[MSQ-Thai] Lookup '{Clip(displayEn)}'");
 
         // ── Unified Search ───────────────────
-        var translation = _dictionary.GetTranslation(displayEn);
+        var translation = player.WithPlaceholders(displayEn).Select(_dictionary.GetTranslation).FirstOrDefault(t => t != null);
 
         if (translation != null)
         {
             _log.Information($"[MSQ-Thai] HIT");
-            
-            translation = ReplaceName(translation, "Forename Surname", fullName);
-            translation = ReplaceName(translation, "Forename", firstName);
-            translation = ReplaceName(translation, "Surname", surname);
-
-            ApplyTranslation(translation);
+            ApplyTranslation(player.FromPlaceholders(translation));
         }
         else
         {
@@ -202,16 +191,5 @@ public sealed class TalkHook : IDisposable
         var child = FindTextNode(node->ChildNode);
         if (child != null) return child;
         return FindTextNode(node->NextSiblingNode);
-    }
-
-    private static string ReplaceName(string text, string placeholder, string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return text;
-
-        return text
-            .Replace($"[{placeholder}]", value, StringComparison.OrdinalIgnoreCase)
-            .Replace($"{{{placeholder}}}", value, StringComparison.OrdinalIgnoreCase)
-            .Replace(placeholder, value, StringComparison.OrdinalIgnoreCase);
     }
 }
