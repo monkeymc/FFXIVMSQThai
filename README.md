@@ -45,9 +45,16 @@ https://raw.githubusercontent.com/monkeymc/FFXIVMSQThai/refs/heads/master/plugin
 
 - เริ่มเล่นเนื้อเรื่องต่อได้เลย บทสนทนาจะแสดงเป็นภาษาไทย
 
-![Box](https://raw.githubusercontent.com/monkeymc/FFXIVMSQThai/refs/heads/master/images/plugin.jpg)
+## หน้าตาในเกม
+ข้อความไทยอยู่ในกล่องบทพูดของเกมเอง และเปลี่ยนกรอบตามคนพูดเหมือนต้นฉบับ บรรทัดที่ยังไม่มีคำแปลจะแสดงเป็นภาษาอังกฤษ
 
-<img width="2560" height="1440" alt="ffxiv-msq-th-ai" src="https://github.com/user-attachments/assets/1d4c92aa-c00f-4f8f-8a8e-944d5c4bdba5" />
+<img width="1810" height="2220" alt="กล่องบทพูดของเกมทั้ง 11 แบบพร้อมข้อความไทย" src="https://github.com/user-attachments/assets/d6b9c8bb-3596-4cf4-a6a1-10e4453003ee" />
+
+## ปรับขนาดตัวหนังสือ
+พิมพ์ `/thf` ตามด้วยขนาด 10–60 ใน chat ค่าเริ่มต้นคือ 36 บทที่ยาวเกินกล่องจะย่อลงให้พอดีเอง
+```
+/thf 38
+```
 
 ## พบปัญหา หรือมีข้อเสนอแนะ
 สร้าง [Issue บน GitHub](https://github.com/monkeymc/FFXIVMSQThai/issues) ได้เลยครับ 🙏

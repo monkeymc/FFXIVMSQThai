@@ -24,8 +24,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
 
-    private const string ToggleCommand = "/th";
-    private const string FontCommand   = "/thf";
+    private const string FontCommand = "/thf";
 
     private readonly WindowSystem _windowSystem = new("ffxiv-msq-thai");
     private readonly PluginConfig _config;
@@ -48,10 +47,6 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.DisableCutsceneUiHide = true;
         PluginInterface.UiBuilder.Draw                  += _windowSystem.Draw;
 
-        CommandManager.AddHandler(ToggleCommand, new CommandInfo(OnToggleCommand)
-        {
-            HelpMessage = "/th — toggle Thai overlay"
-        });
         CommandManager.AddHandler(FontCommand, new CommandInfo(OnFontCommand)
         {
             HelpMessage = "/thf <size> — set overlay font size (10–60)"
@@ -62,24 +57,11 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
-        CommandManager.RemoveHandler(ToggleCommand);
         CommandManager.RemoveHandler(FontCommand);
         PluginInterface.UiBuilder.Draw -= _windowSystem.Draw;
         _windowSystem.RemoveAllWindows();
         _overlay.Dispose();
         _talkHook.Dispose();
-    }
-
-    private void OnToggleCommand(string command, string args)
-    {
-        _config.Enabled = !_config.Enabled;
-        _config.Save();
-        ChatGui.Print(new XivChatEntry
-        {
-            Message = new SeStringBuilder().AddText($"[msq-thai] Turn → {(_config.Enabled ? "ON" : "OFF")}").Build(),
-            Type    = XivChatType.Debug,
-        });
-        Log.Information($"[ffxiv-msq-thai] Overlay {(_config.Enabled ? "ON" : "OFF")}.");
     }
 
     private void OnFontCommand(string command, string args)

@@ -44,7 +44,7 @@ public sealed class MsqOverlayWindow : Window, IDisposable
     private string[] _words = [];
 
     /// <summary>Whether there is Thai for the line on screen. Until the font is ready the English stays.</summary>
-    private bool HasThai => _config.Enabled && _talkHook.CurrentTokens.Length > 0 && _thaiFont.Available;
+    private bool HasThai => _talkHook.CurrentTokens.Length > 0 && _thaiFont.Available;
 
     public MsqOverlayWindow(TalkHook talkHook, IAddonLifecycle addonLifecycle, IDalamudPluginInterface pi, PluginConfig config)
         : base("##msq-th-overlay",

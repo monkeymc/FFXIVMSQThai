@@ -12,7 +12,6 @@ public class PluginConfig : IPluginConfiguration
     // Empty string = use the plugin's assembly directory (default for release).
     public string ContentRoot { get; set; } = "";
 
-    public bool Enabled { get; set; } = true;
     public float FontSize { get; set; } = 36f;
 
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
