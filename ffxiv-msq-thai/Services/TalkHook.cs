@@ -52,30 +52,26 @@ public sealed class TalkHook : IDisposable
         _objectTable    = objectTable;
 
         _addonLifecycle.RegisterListener(AddonEvent.PreRefresh,  AddonName, OnPreRefresh);
-        _addonLifecycle.RegisterListener(AddonEvent.PreHide,     AddonName, OnHide);
-        _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, AddonName, OnHide);
+        _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, AddonName, OnGone);
 
         foreach (var addon in CutsceneAddons)
         {
             _addonLifecycle.RegisterListener(AddonEvent.PreSetup,    addon, OnPreRefresh);
             _addonLifecycle.RegisterListener(AddonEvent.PreRefresh,  addon, OnPreRefresh);
-            _addonLifecycle.RegisterListener(AddonEvent.PreHide,     addon, OnHide);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addon, OnHide);
+            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addon, OnGone);
         }
     }
 
     public void Dispose()
     {
         _addonLifecycle.UnregisterListener(AddonEvent.PreRefresh,  AddonName, OnPreRefresh);
-        _addonLifecycle.UnregisterListener(AddonEvent.PreHide,     AddonName, OnHide);
-        _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, AddonName, OnHide);
+        _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, AddonName, OnGone);
 
         foreach (var addon in CutsceneAddons)
         {
             _addonLifecycle.UnregisterListener(AddonEvent.PreSetup,    addon, OnPreRefresh);
             _addonLifecycle.UnregisterListener(AddonEvent.PreRefresh,  addon, OnPreRefresh);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreHide,     addon, OnHide);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addon, OnHide);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addon, OnGone);
         }
     }
 
@@ -146,7 +142,8 @@ public sealed class TalkHook : IDisposable
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
-    private void OnHide(AddonEvent type, AddonArgs args)
+    // Not when the window is told to hide: it is still on screen while it fades, and would fade out in English.
+    private void OnGone(AddonEvent type, AddonArgs args)
     {
         CurrentTokens  = Array.Empty<string>();
         _lastTextEn    = string.Empty;
