@@ -31,6 +31,7 @@ public sealed class TalkHook : IDisposable
 
     private readonly IAddonLifecycle    _addonLifecycle;
     private readonly DialogueDictionary _dictionary;
+    private readonly QuestSource        _quests;
     private readonly IClientState       _clientState;
     private readonly IObjectTable       _objectTable;
     private readonly IPluginLog         _log = Plugin.Log;
@@ -43,11 +44,13 @@ public sealed class TalkHook : IDisposable
     public TalkHook(
         IAddonLifecycle    addonLifecycle,
         DialogueDictionary dictionary,
+        QuestSource        quests,
         IClientState       clientState,
         IObjectTable       objectTable)
     {
         _addonLifecycle = addonLifecycle;
         _dictionary     = dictionary;
+        _quests         = quests;
         _clientState    = clientState;
         _objectTable    = objectTable;
 
@@ -123,15 +126,14 @@ public sealed class TalkHook : IDisposable
 
         if (displayEn.Length == 0) { CurrentTokens = Array.Empty<string>(); return; }
 
-        _log.Information($"[MSQ-Thai] Lookup '{Clip(displayEn)}'");
+        var quests = _quests.Current();
+        _log.Information($"[MSQ-Thai] Lookup '{Clip(displayEn)}' in quest [{string.Join(", ", quests)}]");
 
         // ── Unified Search ───────────────────
-        var translation = player.WithPlaceholders(displayEn).Select(_dictionary.GetTranslation).FirstOrDefault(t => t != null);
-
-        if (translation != null)
+        if (_dictionary.Find(player.WithPlaceholders(displayEn), quests) is { } found)
         {
-            _log.Information($"[MSQ-Thai] HIT");
-            ApplyTranslation(player.FromPlaceholders(translation));
+            _log.Information($"[MSQ-Thai] HIT from {(found.Quest is { } quest ? $"quest {quest}" : "any quest")}");
+            ApplyTranslation(player.FromPlaceholders(found.Thai));
         }
         else
         {

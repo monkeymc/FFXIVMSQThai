@@ -2,6 +2,7 @@ using Dalamud.Plugin.Services;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,11 +13,15 @@ namespace FfxivMsqThai.Services;
 public class DialogueDictionary
 {
     private readonly Dictionary<string, string> _globalExactMatch = new(StringComparer.Ordinal);
+    // The same English in another quest can need other Thai, so each quest also keeps its own.
+    private readonly Dictionary<uint, Dictionary<string, string>> _byQuest = new();
+    private readonly Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     private readonly IPluginLog _log;
 
     public int Count => _globalExactMatch.Count;
 
-    public DialogueDictionary(string contentRoot, IPluginLog log)
+    /// <param name="questsNamed">The Quest row ids for a translation's file name; empty when it is not one quest's.</param>
+    public DialogueDictionary(string contentRoot, Func<string, IReadOnlyList<uint>> questsNamed, IPluginLog log)
     {
         _log = log;
         var root = Path.Combine(contentRoot, "content");
@@ -29,7 +34,7 @@ public class DialogueDictionary
         foreach (var file in Directory.EnumerateFiles(root, "*.json", SearchOption.AllDirectories))
         {
             if (Path.GetFileName(file) == "alignment.json") continue;
-            LoadIntoGlobalIndex(file);
+            LoadFile(file, questsNamed(Path.GetFileNameWithoutExtension(file)));
         }
 
         LoadAlignmentMap(root);
@@ -53,6 +58,7 @@ public class DialogueDictionary
             {
                 var gameKey = pair.Key;
                 var transKey = pair.Value;
+                _aliases.TryAdd(gameKey, transKey);
 
                 if (_globalExactMatch.TryGetValue(transKey, out var translation))
                 {
@@ -117,10 +123,17 @@ public class DialogueDictionary
         return keys;
     }
 
-    private void LoadIntoGlobalIndex(string filePath)
+    private void LoadFile(string filePath, IReadOnlyList<uint> quests)
     {
         var questFile = Read<QuestFile>(filePath);
         if (questFile?.Dialogues == null) return;
+
+        var own = new List<Dictionary<string, string>>();
+        foreach (var quest in quests)
+        {
+            if (!_byQuest.TryGetValue(quest, out var lines)) _byQuest[quest] = lines = new(StringComparer.Ordinal);
+            own.Add(lines);
+        }
 
         foreach (var d in questFile.Dialogues)
         {
@@ -139,18 +152,30 @@ public class DialogueDictionary
             foreach (var key in keys)
             {
                 _globalExactMatch.TryAdd(key, thText);
+                foreach (var lines in own) lines.TryAdd(key, thText);
             }
         }
     }
 
-    public string? GetTranslation(string gameTextEn)
+    /// <summary>
+    /// The Thai for a line, from the first of the quests that has it, or from any quest when none does.
+    /// </summary>
+    /// <param name="forms">The ways the translations could have the line, the likeliest first.</param>
+    /// <param name="quests">The quests it can be from, the likeliest first.</param>
+    /// <returns>Quest is null when the Thai is not from one of the quests.</returns>
+    public (string Thai, uint? Quest)? Find(IEnumerable<string> forms, IReadOnlyList<uint> quests)
     {
-        var exactKey = ToPureAlphanumericKey(gameTextEn);
-        if (_globalExactMatch.TryGetValue(exactKey, out var exactTranslation))
+        var keys = forms.Select(ToPureAlphanumericKey).Distinct().ToList();
+        foreach (var quest in quests)
         {
-            return exactTranslation;
+            if (!_byQuest.TryGetValue(quest, out var lines)) continue;
+            foreach (var key in keys)
+                if (lines.TryGetValue(key, out var thai) || (_aliases.TryGetValue(key, out var alias) && lines.TryGetValue(alias, out thai)))
+                    return (thai, quest);
         }
 
+        foreach (var key in keys)
+            if (_globalExactMatch.TryGetValue(key, out var thai)) return (thai, null);
         return null;
     }
 
