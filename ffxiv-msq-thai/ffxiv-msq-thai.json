@@ -1,6 +1,10 @@
 {
   "Author": "monkeymc",
   "IconUrl": "https://raw.githubusercontent.com/monkeymc/ffxiv-msq-thai/main/images/icon.png",
+  "ImageUrls": [
+    "https://raw.githubusercontent.com/monkeymc/FFXIVMSQThai/master/images/image1.png",
+    "https://raw.githubusercontent.com/monkeymc/FFXIVMSQThai/master/images/image2.png"
+  ],
   "Name": "MSQThai",
   "Punchline": "enjoy MSQ in Thai language!",
   "Description": "Translates FFXIV Main Scenario Quest (MSQ) dialogues and cutscenes into Thai. Enjoy the story in your native language!",
