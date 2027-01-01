@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Dalamud.Game.Addon.Lifecycle;
@@ -19,7 +20,12 @@ public sealed class TalkHook : IDisposable
         "CutsceneDialogue"
     };
 
-    public string ActiveAddonName { get; private set; } = "Talk";
+    /// <summary>The window in which a cutscene asks the player to choose an answer.</summary>
+    public const string ChoiceAddon = "CutSceneSelectString";
+    // Its values have the question before this one, and the answers from here on.
+    private const int FirstAnswer = 5;
+
+    private string _activeAddonName = AddonName;
 
     private static readonly Regex DashOnlyLine =
         new(@"^[\-–—\s]+$", RegexOptions.Compiled);
@@ -39,7 +45,8 @@ public sealed class TalkHook : IDisposable
     private string     _lastTextEn    = string.Empty;
     private string     _lastAddonName = string.Empty;
 
-    public string[] CurrentTokens { get; private set; } = Array.Empty<string>();
+    private string[] _line = [];
+    private readonly Dictionary<string, string[]> _choices = new(StringComparer.Ordinal);
 
     public TalkHook(
         IAddonLifecycle    addonLifecycle,
@@ -63,6 +70,9 @@ public sealed class TalkHook : IDisposable
             _addonLifecycle.RegisterListener(AddonEvent.PreRefresh,  addon, OnPreRefresh);
             _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addon, OnGone);
         }
+
+        _addonLifecycle.RegisterListener(AddonEvent.PreRefresh,  ChoiceAddon, OnChoices);
+        _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, ChoiceAddon, OnChoicesGone);
     }
 
     public void Dispose()
@@ -76,11 +86,20 @@ public sealed class TalkHook : IDisposable
             _addonLifecycle.UnregisterListener(AddonEvent.PreRefresh,  addon, OnPreRefresh);
             _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addon, OnGone);
         }
+
+        _addonLifecycle.UnregisterListener(OnChoices, OnChoicesGone);
+    }
+
+    /// <summary>The Thai for English that a window shows, as <see cref="ThaiShaper.Words"/> gives it; empty when there is none.</summary>
+    public string[] ThaiFor(string addon, string english)
+    {
+        if (addon == ChoiceAddon) return _choices.GetValueOrDefault(DialogueDictionary.ToPureAlphanumericKey(english)) ?? [];
+        return addon == _activeAddonName ? _line : [];
     }
 
     private unsafe void OnPreRefresh(AddonEvent type, AddonArgs args)
     {
-        ActiveAddonName = args.AddonName;
+        _activeAddonName = args.AddonName;
 
         // ── Read dialogue text ────────────────────────────────────────────
         string textEn;
@@ -92,7 +111,7 @@ public sealed class TalkHook : IDisposable
             if (atkValues == null || refreshArgs.AtkValueCount < 1) return;
 
             var textPtr = (nint)atkValues[0].String.Value;
-            if (textPtr == 0) { CurrentTokens = Array.Empty<string>(); return; }
+            if (textPtr == 0) { _line = []; return; }
 
             textEn = MemoryHelper.ReadSeStringAsString(out _, textPtr);
         }
@@ -118,28 +137,47 @@ public sealed class TalkHook : IDisposable
         _lastTextEn    = textEn;
         _lastAddonName = args.AddonName;
 
-        if (string.IsNullOrWhiteSpace(textEn)) { CurrentTokens = Array.Empty<string>(); return; }
+        _line = Translate(textEn);
+    }
 
-        // ── Normalize key ─────────────────────────────────────────────────
+    private unsafe void OnChoices(AddonEvent type, AddonArgs args)
+    {
+        if (args is not AddonRefreshArgs refreshArgs) return;
+        _choices.Clear();
+        var values = (AtkValue*)refreshArgs.AtkValues;
+        for (var i = 0; i < refreshArgs.AtkValueCount; i++)
+        {
+            if (values[i].Type is not (AtkValueType.String or AtkValueType.ManagedString) || values[i].String.Value == null) continue;
+            var english = MemoryHelper.ReadSeStringAsString(out _, (nint)values[i].String.Value);
+            _choices[DialogueDictionary.ToPureAlphanumericKey(english)] = Translate(english, ownQuestOnly: i >= FirstAnswer);
+        }
+    }
+
+    private void OnChoicesGone(AddonEvent type, AddonArgs args) => _choices.Clear();
+
+    /// <param name="ownQuestOnly">
+    /// For what the player answers. Another quest's Thai can have another meaning or the voice of whoever says it there
+    /// ("I'm sorry..." became "what?"), and the player decides by it, so English is better.
+    /// </param>
+    private string[] Translate(string textEn, bool ownQuestOnly = false)
+    {
         var displayEn = DialogueDictionary.NormalizeEnglishKey(textEn);
         var player    = new PlayerName(_objectTable.LocalPlayer?.Name.ToString() ?? string.Empty);
 
-        if (displayEn.Length == 0) { CurrentTokens = Array.Empty<string>(); return; }
+        if (displayEn.Length == 0) return [];
 
         var quests = _quests.Current();
         _log.Information($"[MSQ-Thai] Lookup '{Clip(displayEn)}' in quest [{string.Join(", ", quests)}]");
 
         // ── Unified Search ───────────────────
-        if (_dictionary.Find(player.WithPlaceholders(displayEn), quests) is { } found)
+        if (_dictionary.Find(player.WithPlaceholders(displayEn), quests) is { } found && (found.Quest != null || !ownQuestOnly))
         {
             _log.Information($"[MSQ-Thai] HIT from {(found.Quest is { } quest ? $"quest {quest}" : "any quest")}");
-            ApplyTranslation(player.FromPlaceholders(found.Thai));
+            return ThaiShaper.Words(ThaiWordSegmenter.Segment(SanitizeThai(player.FromPlaceholders(found.Thai))));
         }
-        else
-        {
-            _log.Information($"[MSQ-Thai] MISS");
-            CurrentTokens = Array.Empty<string>();
-        }
+
+        _log.Information($"[MSQ-Thai] MISS");
+        return [];
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
@@ -147,17 +185,9 @@ public sealed class TalkHook : IDisposable
     // Not when the window is told to hide: it is still on screen while it fades, and would fade out in English.
     private void OnGone(AddonEvent type, AddonArgs args)
     {
-        CurrentTokens  = Array.Empty<string>();
+        _line          = [];
         _lastTextEn    = string.Empty;
         _lastAddonName = string.Empty;
-    }
-
-    private void ApplyTranslation(string rawThai)
-    {
-        var clean = SanitizeThai(rawThai);
-        CurrentTokens = string.IsNullOrWhiteSpace(clean)
-            ? Array.Empty<string>()
-            : ThaiWordSegmenter.Segment(clean);
     }
 
     private static string Clip(string s) => s.Length > 40 ? s[..40] + "…" : s;
