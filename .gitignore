@@ -4,3 +4,6 @@ obj/
 content/
 Release/*
 !Release/latest.zip
+
+# /verify
+__pycache__/
