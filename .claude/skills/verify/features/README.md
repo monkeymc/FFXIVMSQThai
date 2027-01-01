@@ -24,6 +24,7 @@ What a player sees of MSQThai, and how to prove each part. Read this, then the f
 ## Features
 
 - [Cutscene dialogue](./cutscene-dialogue.md): the Thai of each line in a cutscene, for the quest it belongs to.
+- [Choices](./choices.md): the question and the answers when a cutscene asks the player.
 - [NPC talk](./npc-talk.md): the Thai outside cutscenes. The user has to play it.
 - [Player's name](./player-name.md): the name of the character inside Thai lines.
 - [Text box](./text-box.md): Thai drawn in the game's own box, without English behind it.

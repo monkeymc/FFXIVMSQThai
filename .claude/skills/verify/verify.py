@@ -183,9 +183,18 @@ def lookups(log):
     return found
 
 
-def check(run, text, speaker, quests, seen, name, last):
+def take(log, text):
+    """(the log's entry for a line or None, the log after it)."""
+    cut = release.line_key(text)
+    at = next((i for i, l in enumerate(log) if cut.startswith(release.line_key(l["text"].rstrip("…")))), None)
+    return (None, log) if at is None else (log[at], log[at + 1:])
+
+
+def check(run, text, speaker, quests, seen, name, last, answer=False):
     """What the plugin should have shown for a line, and what is wrong with it. seen is its entry in the log, last as in Release.find."""
     found = run.release.find(text, quests, name, last)
+    if answer and found and found[1] is None:
+        found = None  # what the player answers never takes another quest's Thai
     line = {"en": text, "speaker": speaker, "th": found and release.from_placeholders(found[0], name), "faults": []}
     if seen is None:
         line["faults"].append("the plugin never saw this line")
@@ -198,6 +207,24 @@ def check(run, text, speaker, quests, seen, name, last):
     if found:
         line["faults"] += run.release.faults(text, found[0], speaker, found[2])
     return line
+
+
+def choice(run, event, texts, quests, log, name, last):
+    """(a question and its answers as one line, the log after them). They are on screen together, so one picture shows them all."""
+    line = {"en": event["text"], "speaker": "", "id": None, "faults": []}
+    japanese = {release.line_key(english): ja for english, ja in texts.values()}
+    thai = []
+    for i, text in enumerate(event["text"].split("\n")):
+        seen, log = take(log, text)
+        if not release.line_key(text):
+            thai.append(text)  # "..." is the same in Thai
+            continue
+        part = check(run, text, "", quests, seen, name, last, answer=i > 0)
+        # Nearly every question is "What will you say?", so it may come from any quest.
+        line["faults"] += [f"{text}: {fault}" for fault in part["faults"] if i > 0 or fault != "the Thai is from another quest"]
+        thai.append(part["th"] or text)
+    line |= {"th": "\n".join(thai), "ja": "\n".join(japanese.get(release.line_key(t), "") for t in event["text"].split("\n"))}
+    return line, log
 
 
 def give(run):
@@ -281,12 +308,14 @@ def examine(run, scene, texts, last):
     quests, ids, before = game().of_scene.get(scene, []), list(texts), dict(last)
     lines = []
     for event in events:
-        if event["event"] != "line" or event["kind"] == "choice":
+        if event["event"] != "line":
             continue
-        cut = release.line_key(event["text"])
-        at = next((i for i, l in enumerate(log) if cut.startswith(release.line_key(l["text"].rstrip("…")))), None)
-        seen = log[at] if at is not None else None
-        log = log[at + 1:] if at is not None else log
+        pictures = {"line": event["line"], "pictures": [e["file"] for e in events if e["event"] == "picture" and e["line"] == event["line"]]}
+        if event["kind"] == "choice":
+            line, log = choice(run, event, texts, quests, log, name, last)
+            lines.append(line | pictures)
+            continue
+        seen, log = take(log, event["text"])
         keys = {release.line_key(f) for f in release.with_placeholders(event["text"], name)}
         same = [i for i in ids if release.line_key(texts[i][0]) in keys]
         # Several can say the same English. The game names the speaker, unless it is still a secret.
@@ -294,11 +323,11 @@ def examine(run, scene, texts, last):
         ids = [i for i in ids if i != text_id]
         speaker = event["speaker"] or (release.speaker(text_id) if text_id else "")
         line = check(run, event["text"], speaker, quests, seen, name, last)
-        line |= {"line": event["line"], "ja": texts[text_id][1] if text_id else "", "id": text_id,
-                 "pictures": [e["file"] for e in events if e["event"] == "picture" and e["line"] == event["line"]]}
+        line |= {"ja": texts[text_id][1] if text_id else "", "id": text_id} | pictures
+        lines.append(line)
+    for line in lines:
         if not line["pictures"]:
             line["faults"].append("no picture")
-        lines.append(line)
     ended = [e for e in events if e["event"] == "ended"]
     done = bool(lines) and bool(ended) and all(e["how"] == "finished" for e in ended) and events[-1]["event"] == "done"
     (folder / "lines.json").write_text(json.dumps({"quests": quests, "finished": done, "last": before, "lines": lines}, ensure_ascii=False, indent=1), encoding="utf-8")
