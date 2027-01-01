@@ -14,7 +14,7 @@ public class DialogueDictionary
 {
     private readonly Dictionary<string, string> _globalExactMatch = new(StringComparer.Ordinal);
     // The same English in another quest can need other Thai, so each quest also keeps its own.
-    private readonly Dictionary<uint, Dictionary<string, string>> _byQuest = new();
+    private readonly Dictionary<uint, QuestLines> _byQuest = new();
     private readonly Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     private readonly IPluginLog _log;
 
@@ -128,10 +128,10 @@ public class DialogueDictionary
         var questFile = Read<QuestFile>(filePath);
         if (questFile?.Dialogues == null) return;
 
-        var own = new List<Dictionary<string, string>>();
+        var own = new List<QuestLines>();
         foreach (var quest in quests)
         {
-            if (!_byQuest.TryGetValue(quest, out var lines)) _byQuest[quest] = lines = new(StringComparer.Ordinal);
+            if (!_byQuest.TryGetValue(quest, out var lines)) _byQuest[quest] = lines = new();
             own.Add(lines);
         }
 
@@ -152,8 +152,8 @@ public class DialogueDictionary
             foreach (var key in keys)
             {
                 _globalExactMatch.TryAdd(key, thText);
-                foreach (var lines in own) lines.TryAdd(key, thText);
             }
+            foreach (var lines in own) lines.Add(keys, thText);
         }
     }
 
@@ -163,6 +163,7 @@ public class DialogueDictionary
     /// <param name="forms">The ways the translations could have the line, the likeliest first.</param>
     /// <param name="quests">The quests it can be from, the likeliest first.</param>
     /// <returns>Quest is null when the Thai is not from one of the quests.</returns>
+    /// <remarks>Call it for the lines in the order they are shown: a line that a quest repeats gets the Thai nearest to the line before.</remarks>
     public (string Thai, uint? Quest)? Find(IEnumerable<string> forms, IReadOnlyList<uint> quests)
     {
         var keys = forms.Select(ToPureAlphanumericKey).Distinct().ToList();
@@ -170,7 +171,7 @@ public class DialogueDictionary
         {
             if (!_byQuest.TryGetValue(quest, out var lines)) continue;
             foreach (var key in keys)
-                if (lines.TryGetValue(key, out var thai) || (_aliases.TryGetValue(key, out var alias) && lines.TryGetValue(alias, out thai)))
+                if ((lines.Nearest(key) ?? (_aliases.TryGetValue(key, out var alias) ? lines.Nearest(alias) : null)) is { } thai)
                     return (thai, quest);
         }
 
@@ -229,6 +230,37 @@ public class DialogueDictionary
         catch (Exception)
         {
             return default;
+        }
+    }
+
+    /// <summary>
+    /// One quest's translations, about in the order the quest says them. It can say the same English twice and need other Thai:
+    /// in "Endwalker" both Soroban and Tataru say "Welcome home!". The file does not tell who speaks, but lines said together
+    /// stand together in it.
+    /// </summary>
+    private sealed class QuestLines
+    {
+        private readonly Dictionary<string, List<(int Place, string Thai)>> _lines = new(StringComparer.Ordinal);
+        private int _count;
+        private int _last = -1;
+
+        public void Add(IEnumerable<string> keys, string thai)
+        {
+            foreach (var key in keys)
+            {
+                if (!_lines.TryGetValue(key, out var found)) _lines[key] = found = [];
+                found.Add((_count, thai));
+            }
+            _count++;
+        }
+
+        /// <summary>The Thai nearest to the line found last. The order is not exact, so the one that comes next can be the wrong one.</summary>
+        public string? Nearest(string key)
+        {
+            if (!_lines.TryGetValue(key, out var found)) return null;
+            var nearest = found.MinBy(line => (Math.Abs(line.Place - _last), line.Place < _last));
+            _last = nearest.Place;
+            return nearest.Thai;
         }
     }
 
