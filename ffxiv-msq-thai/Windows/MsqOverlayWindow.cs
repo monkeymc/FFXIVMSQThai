@@ -14,7 +14,7 @@ using FfxivMsqThai.Services;
 namespace FfxivMsqThai.Windows;
 
 /// <summary>
-/// Writes the Thai line into the game's own dialogue window, in the place, color and alignment of the English one.
+/// Writes the Thai into the game's own dialogue and choice windows, in the place, color and alignment of the English.
 /// </summary>
 public sealed class MsqOverlayWindow : Window, IDisposable
 {
@@ -32,19 +32,13 @@ public sealed class MsqOverlayWindow : Window, IDisposable
     private static readonly Vector2[] EdgeOffsets =
         [new(-1, -1), new(0, -1), new(1, -1), new(-1, 0), new(1, 0), new(-1, 1), new(0, 1), new(1, 1)];
 
-    private readonly TalkHook _talkHook;
     private readonly PluginConfig _config;
     private readonly GameTextBox _gameBox;
     private readonly IUiBuilder _ui;
     private readonly IFontHandle _thaiFont;
 
-    private TextBox? _box;
+    private List<(TextBox Box, string[] Words)> _boxes = [];
     private float _builtSize;
-    private string[] _tokens = [];
-    private string[] _words = [];
-
-    /// <summary>Whether there is Thai for the line on screen. Until the font is ready the English stays.</summary>
-    private bool HasThai => _talkHook.CurrentTokens.Length > 0 && _thaiFont.Available;
 
     public MsqOverlayWindow(TalkHook talkHook, IAddonLifecycle addonLifecycle, IDalamudPluginInterface pi, PluginConfig config)
         : base("##msq-th-overlay",
@@ -56,7 +50,6 @@ public sealed class MsqOverlayWindow : Window, IDisposable
             ImGuiWindowFlags.NoNav              |
             ImGuiWindowFlags.NoInputs)
     {
-        _talkHook = talkHook;
         _config   = config;
         _ui       = pi.UiBuilder;
 
@@ -70,7 +63,8 @@ public sealed class MsqOverlayWindow : Window, IDisposable
                 tk.AddGameGlyphs(new GameFontStyle(GameFontFamily.Axis, _builtSize * 2f / 3f), GameGlyphs, tk.Font);
             }));
 
-        _gameBox = new GameTextBox(addonLifecycle, addon => HasThai && talkHook.ActiveAddonName == addon);
+        // Until the font is ready the English stays.
+        _gameBox = new GameTextBox(addonLifecycle, (addon, english) => _thaiFont.Available ? talkHook.ThaiFor(addon, english) : []);
         ForceMainWindow = true;
         IsOpen = true;
     }
@@ -83,16 +77,17 @@ public sealed class MsqOverlayWindow : Window, IDisposable
 
     public override void PreOpenCheck()
     {
-        _box = _gameBox.Take();
         // The game counts from the corner of its window, ImGui may count from the corner of the desktop.
-        if (_box is { } box) _box = box with { Position = box.Position + ImGui.GetMainViewport().Pos };
+        var corner = ImGui.GetMainViewport().Pos;
+        _boxes = _gameBox.Take().Select(drawn => (drawn.Box with { Position = drawn.Box.Position + corner }, drawn.Words)).ToList();
     }
 
-    public override bool DrawConditions() => _box != null && HasThai;
+    public override bool DrawConditions() => _boxes.Count > 0 && _thaiFont.Available;
 
     public override void PreDraw()
     {
-        var box = _box!.Value;
+        // Any of them will do: what is drawn is not cut off at the edge of this window.
+        var box = _boxes[0].Box;
         ImGui.SetNextWindowPos(box.Position);
         ImGui.SetNextWindowSize(box.Size);
 
@@ -105,35 +100,31 @@ public sealed class MsqOverlayWindow : Window, IDisposable
 
     public override void Draw()
     {
-        var box = _box!.Value;
-        if (!ReferenceEquals(_tokens, _talkHook.CurrentTokens))
-        {
-            _tokens = _talkHook.CurrentTokens;
-            _words  = ThaiShaper.Words(_tokens);
-        }
-
         using var font = _thaiFont.Push();
         // Not cut off at the edge of the box: a mark on the first line may stand above it.
         var screen = ImGui.GetMainViewport();
         ImGui.PushClipRect(screen.Pos, screen.Pos + screen.Size, false);
 
-        var (lines, size, lineHeight) = Fit(box);
-        var top = box.Position.Y + (box.Size.Y - lines.Count * lineHeight) * box.Down + (lineHeight - size) / 2f;
-        for (var i = 0; i < lines.Count; i++)
+        foreach (var (box, words) in _boxes)
         {
-            var (text, width) = lines[i];
-            var at = new Vector2(box.Position.X + (box.Size.X - width) * box.Across, top + i * lineHeight);
-            Write(text, new Vector2(MathF.Round(at.X), MathF.Round(at.Y)), size, box);
+            var (lines, size, lineHeight) = Fit(box, words);
+            var top = box.Position.Y + (box.Size.Y - lines.Count * lineHeight) * box.Down + (lineHeight - size) / 2f;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var (text, width) = lines[i];
+                var at = new Vector2(box.Position.X + (box.Size.X - width) * box.Across, top + i * lineHeight);
+                Write(text, new Vector2(MathF.Round(at.X), MathF.Round(at.Y)), size, box);
+            }
         }
 
         ImGui.PopClipRect();
     }
 
     /// <summary>Lines at the player's size, or at the largest size below it that fits the game's box.</summary>
-    private (List<(string Text, float Width)> Lines, float Size, float LineHeight) Fit(TextBox box)
+    private (List<(string Text, float Width)> Lines, float Size, float LineHeight) Fit(TextBox box, string[] words)
     {
         var fontSize = ImGui.GetFontSize();
-        var widths = _words.Select(w => ImGui.CalcTextSize(w).X / fontSize).ToArray();
+        var widths = words.Select(w => ImGui.CalcTextSize(w).X / fontSize).ToArray();
         var room = box.Size.X - ArrowRoom * box.Scale;
         for (var shrink = 1f; ; shrink -= ShrinkStep)
         {
@@ -142,7 +133,7 @@ public sealed class MsqOverlayWindow : Window, IDisposable
             var ends = ThaiShaper.Wrap(widths, room / size);
             var lines = ends.Select((end, i) =>
             {
-                var text = string.Concat(_words[(i == 0 ? 0 : ends[i - 1])..end]).TrimEnd();
+                var text = string.Concat(words[(i == 0 ? 0 : ends[i - 1])..end]).TrimEnd();
                 return (Text: text, Width: ImGui.CalcTextSize(text).X / fontSize * size);
             }).ToList();
 

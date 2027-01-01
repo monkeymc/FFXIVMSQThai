@@ -1,4 +1,5 @@
 using System;
+using Dalamud.Game;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.ClientState.Objects;
 using Dalamud.Game.Command;
@@ -10,6 +11,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FfxivMsqThai.Services;
 using FfxivMsqThai.Windows;
+using Lumina.Excel.Sheets;
 
 namespace FfxivMsqThai;
 
@@ -38,8 +40,9 @@ public sealed class Plugin : IDalamudPlugin
         var assemblyDir = PluginInterface.AssemblyLocation.Directory!.FullName;
         ThaiWordSegmenter.LoadDictionary(assemblyDir, Log);
         var contentRoot = string.IsNullOrEmpty(_config.ContentRoot) ? assemblyDir : _config.ContentRoot;
-        _dictionary   = new DialogueDictionary(contentRoot, Log);
-        _talkHook     = new TalkHook(AddonLifecycle, _dictionary, ClientState, ObjectTable);
+        var quests    = new QuestSource(DataManager.GetExcelSheet<Quest>(ClientLanguage.English), DataManager.GetExcelSheet<Cutscene>());
+        _dictionary   = new DialogueDictionary(contentRoot, quests.Named, Log);
+        _talkHook     = new TalkHook(AddonLifecycle, _dictionary, quests, ClientState, ObjectTable);
         _overlay    = new MsqOverlayWindow(_talkHook, AddonLifecycle, PluginInterface, _config);
 
         _windowSystem.AddWindow(_overlay);
