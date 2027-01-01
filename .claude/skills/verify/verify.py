@@ -374,22 +374,32 @@ def report(args):
             rows.append((not bad, not line["faults"], f'<article class="{"bad" if bad else "ask" if line["faults"] else ""}">{picture}<div><b>{line["line"]}. {html.escape(line["speaker"])}</b>'
                          + "".join(f"<p>{html.escape(t or '')}</p>" for t in (line["en"], line["ja"], line["th"])) + "".join(f"<p class=note>{html.escape(n)}</p>" for n in notes) + "</div></article>"))
         names = ", ".join(game().quests[q]["name"] for q in found["quests"])
-        parts.append(f"<h2>{scene} {html.escape(names)}</h2>" + "".join(r[2] for r in sorted(rows, key=lambda r: r[:2])))
+        video = f'<video controls preload="metadata" src="video/{scene}.mp4"></video>' if scene not in without_video(run) else "<p class=note>ยังไม่มีวิดีโอความเร็วปกติ (x1)</p>"
+        parts.append(f"<h2>{scene} {html.escape(names)}</h2>{video}" + "".join(r[2] for r in sorted(rows, key=lambda r: r[:2])))
     (run.folder / "report.html").write_text(f"""<!doctype html><html lang="th"><meta charset="utf-8"><title>MSQThai {about['version']}</title>
 <style>body{{font:16px/1.5 system-ui,sans-serif;max-width:1100px;margin:auto;padding:16px;background:#fff;color:#222}}article{{display:flex;gap:16px;padding:12px;margin:12px 0;border:1px solid #ccc}}
-img{{width:640px;max-width:60%;align-self:start}}p{{margin:4px 0;white-space:pre-line}}.bad{{border:3px solid #c00}}.ask{{border:3px solid #d90}}.note{{color:#555;font-size:14px}}@media(max-width:700px){{article{{display:block}}img{{max-width:100%}}}}</style>
+img{{width:640px;max-width:60%;align-self:start}}video{{width:100%}}p{{margin:4px 0;white-space:pre-line}}.bad{{border:3px solid #c00}}.ask{{border:3px solid #d90}}.note{{color:#555;font-size:14px}}@media(max-width:700px){{article{{display:block}}img{{max-width:100%}}}}</style>
 <h1>MSQThai {about['version']} ({html.escape(about['commit'])})</h1><p>{total} บรรทัดจากเกมจริง ผิด {wrong} บรรทัด เทียบกับ {about['base']} กรอบแดงคือผิด กรอบเหลืองคือสคริปต์สงสัย</p>{''.join(parts)}</html>""", encoding="utf-8")
     print(run.folder / "report.html")
     print(f"{total} lines, {wrong} wrong, {len(left)} not judged" + (f"; cut short: {', '.join(cut)}" if cut else ""))
     if left:
         print("not judged:", *left)
+    if missing := without_video(run):
+        print("no video at normal speed:", *missing)
     answer = run.read("confirmed.json", None)
     print(f"the user said {answer['verdict']}: {answer['words']}" if answer else "NOT VERIFIED until the user confirms")
     sys.exit(1 if left or cut or not total else 0)
 
 
+def without_video(run):
+    """The scenes played that the user has no video of."""
+    return [f.parent.name for f in sorted(run.folder.glob("scenes/*/lines.json")) if not (run.folder / "video" / f"{f.parent.name}.mp4").exists()]
+
+
 def confirm(args):
     run = Run(args.run)
+    if args.verdict == "pass" and (missing := without_video(run)):
+        sys.exit(f"the user has no video at normal speed of {', '.join(missing)}; see SKILL.md")
     run.write("confirmed.json", {"verdict": args.verdict, "words": args.words, "at": datetime.datetime.now().isoformat(timespec="seconds"), "commit": run.about["commit"]})
     print(f"{run.folder.name}: {args.verdict}")
 

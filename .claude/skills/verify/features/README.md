@@ -18,6 +18,7 @@ What a player sees of MSQThai, and how to prove each part. Read this, then the f
 
 - A line is proved by its picture, its Japanese and its speaker together. A `HIT` in the log alone is not proof.
 - Report a feature that was not driven as not tested, with the reason. NPC talk is not covered by a cutscene that passed.
+- The user checks a video at normal speed (x1) of every cutscene. A faster run is for your own testing only.
 - The user confirms last. Without that, the result is "not verified".
 
 ## Features

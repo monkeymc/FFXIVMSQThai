@@ -75,7 +75,11 @@ Nothing to start by hand. `play` opens a game at the title screen, without a log
    $V report last
    ```
 
-5. **Let the user confirm.** Give them the path of `report.html`, the lines you judged wrong, and what was not tested. Ask pass or fail. Record it only after they answered, in their words:
+5. **Make the user's video, at normal speed.** The user's rule: the video they check is always x1. Timing decides whether a line can be read and fits the scene, so a faster run proves only the code. Play faster as often as you like while you work; then play each cutscene once more at x1, from the same zip, and save it as `<evidence>/<run>/video/<scene>.mp4`. Do not speed a video up, or slow a fast one down to look like x1.
+
+   `play` does not record video yet. Until it does, tell the user that the video is missing. `confirm ... pass` refuses without one for every cutscene played.
+
+6. **Let the user confirm.** Give them the path of `report.html`, which has the videos, the lines you judged wrong, and what was not tested. Ask pass or fail. Record it only after they answered, in their words:
 
    ```bash
    $V confirm last fail "ผู้ใช้: Tataru ต้องพูดค่ะ"
@@ -95,6 +99,7 @@ Everything is in `<evidence>/<run>/` and stays there:
 | `changes.json` | every line that changed, with Japanese, speaker and faults |
 | `scenes/<id>/` | pictures, `events.jsonl` from the game, `plugin.log`, `lines.json`, sheets |
 | `played.json` | lines from the user's own game |
+| `video/<scene>.mp4` | the cutscene at normal speed, for the user |
 | `judged.json`, `confirmed.json` | your verdicts, and the user's |
 | `report.html` | all of it for the user, the wrong lines first |
 
