@@ -53,8 +53,10 @@ Nothing to start by hand. `play` opens a game at the title screen, without a log
 2. **Play.** Take two or three cutscenes from the list, from different quests. Each takes as long as it does in the game, so run it in the background. `last` is the newest run.
 
    ```bash
-   $V play last 2728 3505
+   $V play last --fast 2728 3505
    ```
+
+   `--fast` hurries through the time between pictures, in about a third of the time. The lines are the same; a picture can land on the next camera angle. Two can run at once when no game is open. Leave it out when timing matters.
 
    Exit code 1: a cutscene did not play to the end. Play it again; do not judge half of one.
 
@@ -77,7 +79,11 @@ Nothing to start by hand. `play` opens a game at the title screen, without a log
 
 5. **Make the user's video, at normal speed.** The user's rule: the video they check is always x1. Timing decides whether a line can be read and fits the scene, so a faster run proves only the code. Play faster as often as you like while you work; then play each cutscene once more at x1, from the same zip, and save it as `<evidence>/<run>/video/<scene>.mp4`. Do not speed a video up, or slow a fast one down to look like x1.
 
-   `play` does not record video yet. Until it does, tell the user that the video is missing. `confirm ... pass` refuses without one for every cutscene played.
+   ```bash
+   $V video last 2728
+   ```
+
+   It records through OBS, so OBS has to be open and no other game may run. The game covers the whole screen and plays sound until it is done, so ask the user first. `confirm ... pass` refuses without a video of every cutscene played.
 
 6. **Let the user confirm.** Give them the path of `report.html`, which has the videos, the lines you judged wrong, and what was not tested. Ask pass or fail. Record it only after they answered, in their words:
 

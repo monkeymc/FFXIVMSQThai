@@ -119,7 +119,9 @@ class Release:
         archive = zipfile.ZipFile(io.BytesIO(data))
         self.version = json.loads(archive.read("ffxiv-msq-thai.json").decode("utf-8-sig"))["AssemblyVersion"]
         self.per_quest = tuple(map(int, self.version.split(".")[:3])) >= PER_QUEST
-        self.aliases, self.shared, self.own, self.others = {}, {}, {}, {}
+        self.aliases, self.shared = {}, {}
+        self.own = {}  # {quest: {key: [(place in the quest, English, Thai)]}}
+        self.places = 0
         files = [n for n in archive.namelist() if n.startswith("content/") and n.endswith(".json")]
         # As .NET lists them: a folder's own files before its subfolders, by name. The first translation of a line wins.
         for name in sorted(files, key=lambda n: (n.count("/"), n.upper())):
@@ -143,21 +145,27 @@ class Release:
             for key in dict.fromkeys([*variants(english), *([line["key"]] if line.get("key") else [])]):
                 self.shared.setdefault(key, (english, thai))
                 for quest in quests:
-                    self.own.setdefault(quest, {}).setdefault(key, (english, thai))
-                    self.others.setdefault((quest, key), []).append(thai)
+                    self.own.setdefault(quest, {}).setdefault(key, []).append((self.places, english, thai))
+            self.places += 1
 
-    def find(self, text, quests, player=""):
-        """(Thai, quest it came from or None, the quest's other Thai for the same English), or None."""
-        return self.find_key(list(dict.fromkeys(line_key(form) for form in with_placeholders(text, player))), quests)
+    def find(self, text, quests, player="", last=None):
+        """(Thai, quest it came from or None, the quest's other Thai for the same English), or None.
 
-    def find_key(self, keys, quests):
+        last is {quest: place of the line found last}. Pass the same one for every line, in the order they are shown.
+        """
+        return self.find_key(list(dict.fromkeys(line_key(form) for form in with_placeholders(text, player))), quests, last)
+
+    def find_key(self, keys, quests, last=None):
+        last = {} if last is None else last
         for quest in quests if self.per_quest else []:
             lines = self.own.get(quest, {})
             for key in keys:
                 for known in (key, self.aliases.get(key)):
                     if known in lines:
-                        thai = lines[known][1]
-                        return thai, quest, [t for t in dict.fromkeys(self.others[quest, known]) if not same(t, thai)]
+                        before = last.get(quest, -1)
+                        place, _, thai = min(lines[known], key=lambda l: (abs(l[0] - before), l[0] < before))
+                        last[quest] = place
+                        return thai, quest, [t for t in dict.fromkeys(l[2] for l in lines[known]) if not same(t, thai)]
         for key in keys:
             if key in self.shared:
                 return self.shared[key][1], None, []
@@ -167,8 +175,9 @@ class Release:
     def usual(self):
         """{speaker: "male" or "female"}: how each one ends sentences, from cutscene lines that have a single Thai."""
         single = {}
-        for (_, key), thais in self.others.items():
-            single.setdefault(key, set()).update(thais)
+        for lines in self.own.values():
+            for key, found in lines.items():
+                single.setdefault(key, set()).update(thai for _, _, thai in found)
         counts = {}
         for text_id, (english, _) in self.game.spoken.items():
             thais = single.get(line_key(english), ())

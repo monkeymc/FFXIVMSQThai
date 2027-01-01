@@ -6,6 +6,7 @@ Each line of a cutscene appears in Thai. Many quests use the same English, such 
 
 - `cut-own-quest` the Thai comes from the cutscene's quest when that quest has the line.
 - `cut-shared` a line that the quest lacks takes the Thai of any quest.
+- `cut-repeated` a line that the quest says twice, such as "Welcome home!" in 2728, has the Thai of this one.
 - `cut-speaker` the Thai fits who speaks: gender, rank, manner.
 - `cut-narration` text without a box, in the middle of the screen, is Thai too.
 
@@ -28,7 +29,7 @@ Preconditions: the baseline.
 ## Gotchas
 
 - Some lines in a cutscene's file are only heard, never shown. In 2728, 10 lines have English and the game shows 4. So `pick` can promise more changed lines than `play` gets.
-- The same English twice in one quest gets the Thai of whichever comes first in the file. `verify.py` names the other Thai in the fault; check that the speaker is the right one.
+- A quest can say the same English twice and need other Thai. The plugin takes the one that stands nearest, in the translation file, to the line shown before. At the very start of a cutscene there is no line before, so it can be the wrong one. `verify.py` names the other Thai in the fault; check that the speaker is the right one.
 - A cutscene that asks the player something takes the first answer.
 - The cutscene is known by its id, so a replay from the inn and a run at the title screen are matched the same way as the quest itself.
 - Some cutscenes have no file of their own. They are matched as NPC talk.

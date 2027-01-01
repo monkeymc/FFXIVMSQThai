@@ -3,7 +3,8 @@
 
   verify.py doctor                                   is everything here that a run needs
   verify.py pick [--candidate REF|ZIP] [--base REF]  start a run: what changed, what looks wrong, which cutscenes show it
-  verify.py play RUN SCENE...                        play cutscenes in a game of its own, with pictures
+  verify.py play RUN [--fast] SCENE...               play cutscenes in a game of its own, with pictures
+  verify.py video RUN SCENE...                       record cutscenes at normal speed for the user; OBS has to be open
   verify.py again RUN SCENE...                       work out the lines of scenes that were played before once more
   verify.py played RUN --since HH:MM                 judge what the user played in their own game, from its log
   verify.py judge RUN SCENE LINE ok|wrong "WHY"      what you read in the picture of a line
@@ -12,7 +13,7 @@
 
 RUN is the name that pick printed, or "last". Settings are in ~/.config/msqthai-verify.json (see SKILL.md).
 """
-import argparse, datetime, difflib, functools, html, json, pathlib, re, shutil, signal, subprocess, sys, tempfile, types, zipfile
+import argparse, datetime, difflib, functools, hashlib, html, json, pathlib, re, shutil, signal, subprocess, sys, tempfile, types, zipfile
 
 import release
 
@@ -121,10 +122,12 @@ def pick(args):
 
     changed = {}
     for quest, lines in new.own.items():
-        for key, (english, _) in lines.items():
-            before, (thai, _, others) = base.find_key([key], [quest]), new.find_key([key], [quest])
-            if before is None or not release.same(before[0], thai):
-                changed.setdefault(quest, {})[key] = {"en": english, "th": thai, "was": before and before[0], "others": others}
+        for key, found in lines.items():
+            before = base.find_key([key], [quest])
+            other = next(((english, thai) for _, english, thai in found if before is None or not release.same(before[0], thai)), None)
+            if other:
+                others = [t for t in dict.fromkeys(l[2] for l in found) if not release.same(t, other[1])]
+                changed.setdefault(quest, {})[key] = {"en": other[0], "th": other[1], "was": before and before[0], "others": others}
     print(f"run {run}: {new.version} ({commit}) against {base.version} ({old_commit})")
     print(f"{sum(map(len, changed.values()))} lines in {len(changed)} quests show other Thai than before")
 
@@ -180,9 +183,9 @@ def lookups(log):
     return found
 
 
-def check(run, text, speaker, quests, seen, name):
-    """What the plugin should have shown for a line, and what is wrong with it. seen is its entry in the log."""
-    found = run.release.find(text, quests, name)
+def check(run, text, speaker, quests, seen, name, last):
+    """What the plugin should have shown for a line, and what is wrong with it. seen is its entry in the log, last as in Release.find."""
+    found = run.release.find(text, quests, name, last)
     line = {"en": text, "speaker": speaker, "th": found and release.from_placeholders(found[0], name), "faults": []}
     if seen is None:
         line["faults"].append("the plugin never saw this line")
@@ -202,7 +205,7 @@ def give(run):
     title = tool().title
 
     def copy(self, _translations, _build):
-        target = self.root / "verify" / run.about["commit"].replace(".", "-")
+        target = self.root / "verify" / hashlib.sha256((run.folder / "candidate.zip").read_bytes()).hexdigest()[:12]
         if not target.exists():
             shutil.rmtree(target.parent, ignore_errors=True)
             with tempfile.TemporaryDirectory() as made:  # far quicker here than on the Windows side
@@ -225,12 +228,12 @@ def play(args):
     run = Run(args.run)
     capture, title = tool().capture, tool().title
     give(run)
-    scripts, good = script(args.scenes), True
+    scripts, good, last = script(args.scenes), True, {}
     with title.running(capture.CONFIG / "character.json", thai=True) as own:
         for scene in args.scenes:
             log = own.log / "dalamud.log"
             start = log.stat().st_size if log.exists() else 0
-            made = capture.follow(types.SimpleNamespace(thai=True, quest=scene, scene=None, choice=None), own.config, capture.TITLE_S, own.alive)
+            made = capture.follow(types.SimpleNamespace(thai=True, quest=scene, scene=None, choice=None, fast=args.fast), own.config, capture.TITLE_S, own.alive)
             folder = run.folder / "scenes" / str(scene)
             shutil.rmtree(folder, ignore_errors=True)
             folder.parent.mkdir(exist_ok=True)
@@ -241,20 +244,41 @@ def play(args):
                 file.seek(start)
                 text = file.read().decode("utf-8", "replace")
             (folder / "plugin.log").write_text("".join(l + "\n" for l in text.splitlines() if "[MSQ-Thai]" in l or title.THAI in l), encoding="utf-8")
-            good &= examine(run, scene, scripts[scene])
+            good &= examine(run, scene, scripts[scene], last)
     sys.exit(0 if good else 1)
 
 
+def video(args):
+    """One game per cutscene. The recorder only ever plays at normal speed."""
+    run = Run(args.run)
+    tool()  # so that its folder can be imported from
+    import record
+    give(run)
+    made, cut = [], record.finish
+    record.finish = lambda *recording: made.append(cut(*recording)) or made[-1]
+    for scene in args.scenes:
+        made.clear()
+        if not record.main(types.SimpleNamespace(quest=scene, scene=None)) or len(made) != 1:
+            sys.exit(f"{scene}: no good video, nothing was saved")
+        target = run.folder / "video" / f"{scene}.mp4"
+        target.parent.mkdir(exist_ok=True)
+        shutil.move(made[0], target)
+        print(target)
+
+
 def again(args):
-    scripts = script(args.scenes)
-    sys.exit(0 if all([examine(Run(args.run), s, scripts[s]) for s in args.scenes]) else 1)
+    run, scripts, good = Run(args.run), script(args.scenes), True
+    for scene in args.scenes:
+        made = run.read(f"scenes/{scene}/lines.json", {})
+        good &= examine(run, scene, scripts[scene], {int(quest): place for quest, place in made.get("last", {}).items()})
+    sys.exit(0 if good else 1)
 
 
-def examine(run, scene, texts):
+def examine(run, scene, texts, last):
     """Puts each line a scene showed next to its Japanese, its Thai, its picture and its faults. True if it played to the end."""
     folder, name = run.folder / "scenes" / str(scene), player()
     events, log = tool().capture.read(folder), lookups((folder / "plugin.log").read_text(encoding="utf-8"))
-    quests, ids = game().of_scene.get(scene, []), list(texts)
+    quests, ids, before = game().of_scene.get(scene, []), list(texts), dict(last)
     lines = []
     for event in events:
         if event["event"] != "line" or event["kind"] == "choice":
@@ -269,7 +293,7 @@ def examine(run, scene, texts):
         text_id = next((i for i in same if release.speaker(i) == release.name_key(event["speaker"] or "").upper()), next(iter(same), None))
         ids = [i for i in ids if i != text_id]
         speaker = event["speaker"] or (release.speaker(text_id) if text_id else "")
-        line = check(run, event["text"], speaker, quests, seen, name)
+        line = check(run, event["text"], speaker, quests, seen, name, last)
         line |= {"line": event["line"], "ja": texts[text_id][1] if text_id else "", "id": text_id,
                  "pictures": [e["file"] for e in events if e["event"] == "picture" and e["line"] == event["line"]]}
         if not line["pictures"]:
@@ -277,7 +301,7 @@ def examine(run, scene, texts):
         lines.append(line)
     ended = [e for e in events if e["event"] == "ended"]
     done = bool(lines) and bool(ended) and all(e["how"] == "finished" for e in ended) and events[-1]["event"] == "done"
-    (folder / "lines.json").write_text(json.dumps({"quests": quests, "finished": done, "lines": lines}, ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "lines.json").write_text(json.dumps({"quests": quests, "finished": done, "last": before, "lines": lines}, ensure_ascii=False, indent=1), encoding="utf-8")
     sheets = draw(folder, lines)
     names = ", ".join(game().quests[q]["name"] for q in quests)
     print(f"\n{scene} {names}: {len(lines)} lines, {sum(bool(l['faults']) for l in lines)} with faults{'' if done else ', DID NOT PLAY TO THE END'}")
@@ -328,12 +352,12 @@ def played(args):
     day = datetime.date.today().isoformat()
     log = "".join((tool().title.LAUNCHER / n).read_text(encoding="utf-8", errors="replace") for n in ("dalamud.old.log", "dalamud.log") if (tool().title.LAUNCHER / n).exists())
     rows = [r for r in log.splitlines() if "[MSQ-Thai]" in r and r.startswith(day) and r.split(" ")[1] >= args.since]
-    lines = []
+    lines, last = [], {}
     for seen in lookups("\n".join(rows)):
         part = release.line_key(seen["text"].rstrip("…"))
-        whole = next((e for k, (e, _) in run.release.own.get(seen["quest"], {}).items() if k.startswith(part)), seen["text"]) if seen["quest"] else seen["text"]
+        whole = next((found[0][1] for k, found in run.release.own.get(seen["quest"], {}).items() if k.startswith(part)), seen["text"]) if seen["quest"] else seen["text"]
         speaker, ja = voices(seen["quest"]).get(release.line_key(whole), ("", "")) if seen["quest"] else ("", "")
-        line = check(run, whole, speaker, [seen["quest"]] if seen["quest"] else [], seen, player())
+        line = check(run, whole, speaker, [seen["quest"]] if seen["quest"] else [], seen, player(), last)
         lines.append(line | {"at": seen["at"], "quest": seen["quest"], "ja": ja})
     run.write("played.json", lines)
     for line in lines:
@@ -417,7 +441,8 @@ def main():
     run = ("run", {})
     command(doctor)
     command(pick, ("--candidate", {"default": "HEAD"}), ("--base", {"default": "origin/master"}), ("--top", {"type": int, "default": 8}), ("--show", {"type": int, "default": 20}))
-    command(play, run, ("scenes", {"type": int, "nargs": "+"}))
+    command(play, run, ("scenes", {"type": int, "nargs": "+"}), ("--fast", {"action": "store_true"}))
+    command(video, run, ("scenes", {"type": int, "nargs": "+"}))
     command(again, run, ("scenes", {"type": int, "nargs": "+"}))
     command(played, run, ("--since", {"required": True}))
     command(judge, run, ("scene", {}), ("line", {"type": int}), ("verdict", {"choices": ("ok", "wrong")}), ("why", {}))
