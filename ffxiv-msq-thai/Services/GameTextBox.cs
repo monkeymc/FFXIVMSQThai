@@ -29,6 +29,9 @@ public sealed unsafe class GameTextBox : IDisposable
     // as a shadow. It has no frame to stay inside, and the game's own size for it is hard to read on a large screen.
     private static readonly Dictionary<string, (uint Node, float Larger)> TextNodes = new() { ["Talk"] = (3, 1f), ["TalkSubtitle"] = (2, 1.5f) };
 
+    // The same for the windows with choices. The two outside cutscenes have smaller letters than a dialogue box.
+    private static readonly Dictionary<string, float> ChoiceSizes = new() { ["SelectString"] = 0.8f, ["SelectYesno"] = 0.8f };
+
     // The game blurs an edge that glares. Drawn as strong as another one it fills the holes in Thai letters.
     private const float Glow = 0.2f;
 
@@ -44,8 +47,8 @@ public sealed unsafe class GameTextBox : IDisposable
         (_lifecycle, _thaiFor) = (lifecycle, thaiFor);
         _lifecycle.RegisterListener(AddonEvent.PreDraw, TextNodes.Keys, OnPreDraw);
         _lifecycle.RegisterListener(AddonEvent.PostDraw, TextNodes.Keys, OnPostDraw);
-        _lifecycle.RegisterListener(AddonEvent.PreDraw, TalkHook.ChoiceAddon, OnPreDrawChoices);
-        _lifecycle.RegisterListener(AddonEvent.PostDraw, TalkHook.ChoiceAddon, OnPostDraw);
+        _lifecycle.RegisterListener(AddonEvent.PreDraw, TalkHook.ChoiceAddons.Keys, OnPreDrawChoices);
+        _lifecycle.RegisterListener(AddonEvent.PostDraw, TalkHook.ChoiceAddons.Keys, OnPostDraw);
     }
 
     public void Dispose() => _lifecycle.UnregisterListener(OnPreDraw, OnPreDrawChoices, OnPostDraw);
@@ -90,6 +93,7 @@ public sealed unsafe class GameTextBox : IDisposable
         var root = addon->RootNode;
         if (root == null) return;
         var boxes = _drawn[args.AddonName] = [];
+        var larger = ChoiceSizes.GetValueOrDefault(args.AddonName, 1f);
         ReplaceTexts(&addon->UldManager);
 
         void ReplaceTexts(AtkUldManager* nodes)
@@ -102,7 +106,7 @@ public sealed unsafe class GameTextBox : IDisposable
                 {
                     var text = (AtkTextNode*)node;
                     var words = _thaiFor(args.AddonName, English(text));
-                    if (words.Length == 0 || Read(text, addon->Scale) is not { } box) continue;
+                    if (words.Length == 0 || Read(text, addon->Scale * larger) is not { } box) continue;
                     // The question's node is only as wide as its English. Nothing stands to the right of any of them.
                     var right = root->X + root->Width * root->ScaleX;
                     boxes.Add((box with { Size = box.Size with { X = right - box.Position.X } }, words));

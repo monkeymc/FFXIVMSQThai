@@ -20,10 +20,20 @@ public sealed class TalkHook : IDisposable
         "CutsceneDialogue"
     };
 
-    /// <summary>The window in which a cutscene asks the player to choose an answer.</summary>
-    public const string ChoiceAddon = "CutSceneSelectString";
-    // Its values have the question before this one, and the answers from here on.
-    private const int FirstAnswer = 5;
+    /// <summary>
+    /// The windows in which the player chooses an answer, in a cutscene and while talking to someone, and how many of their first values
+    /// may have Thai from any quest. That is a cutscene's question. The other two also open for things that are no quest's.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, int> ChoiceAddons = new Dictionary<string, int>
+    {
+        ["CutSceneSelectString"] = 5,
+        ["SelectString"]         = 0,
+        ["SelectYesno"]          = 0,
+    };
+
+    // In a translation, where the number goes that the player has typed.
+    private const string TypedNumber = "<string(lstr1)>";
+    private static readonly Regex Number = new("[0-9]+", RegexOptions.Compiled);
 
     private string _activeAddonName = AddonName;
 
@@ -46,7 +56,7 @@ public sealed class TalkHook : IDisposable
     private string     _lastAddonName = string.Empty;
 
     private string[] _line = [];
-    private readonly Dictionary<string, string[]> _choices = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Addon, string Key), string[]> _choices = new();
 
     public TalkHook(
         IAddonLifecycle    addonLifecycle,
@@ -71,8 +81,9 @@ public sealed class TalkHook : IDisposable
             _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addon, OnGone);
         }
 
-        _addonLifecycle.RegisterListener(AddonEvent.PreRefresh,  ChoiceAddon, OnChoices);
-        _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, ChoiceAddon, OnChoicesGone);
+        _addonLifecycle.RegisterListener(AddonEvent.PreSetup,    ChoiceAddons.Keys, OnChoices);
+        _addonLifecycle.RegisterListener(AddonEvent.PreRefresh,  ChoiceAddons.Keys, OnChoices);
+        _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, ChoiceAddons.Keys, OnChoicesGone);
     }
 
     public void Dispose()
@@ -93,7 +104,7 @@ public sealed class TalkHook : IDisposable
     /// <summary>The Thai for English that a window shows, as <see cref="ThaiShaper.Words"/> gives it; empty when there is none.</summary>
     public string[] ThaiFor(string addon, string english)
     {
-        if (addon == ChoiceAddon) return _choices.GetValueOrDefault(DialogueDictionary.ToPureAlphanumericKey(english)) ?? [];
+        if (ChoiceAddons.ContainsKey(addon)) return _choices.GetValueOrDefault((addon, DialogueDictionary.ToPureAlphanumericKey(english))) ?? [];
         return addon == _activeAddonName ? _line : [];
     }
 
@@ -142,18 +153,29 @@ public sealed class TalkHook : IDisposable
 
     private unsafe void OnChoices(AddonEvent type, AddonArgs args)
     {
-        if (args is not AddonRefreshArgs refreshArgs) return;
-        _choices.Clear();
-        var values = (AtkValue*)refreshArgs.AtkValues;
-        for (var i = 0; i < refreshArgs.AtkValueCount; i++)
+        var (at, count) = args switch
+        {
+            AddonSetupArgs   s => ((nint)s.AtkValues, s.AtkValueCount),
+            AddonRefreshArgs r => ((nint)r.AtkValues, r.AtkValueCount),
+            _                  => (0, 0u)
+        };
+        if (at == 0) return;
+        var values = (AtkValue*)at;
+        Forget(args.AddonName);
+        for (var i = 0; i < count; i++)
         {
             if (values[i].Type is not (AtkValueType.String or AtkValueType.ManagedString) || values[i].String.Value == null) continue;
             var english = MemoryHelper.ReadSeStringAsString(out _, (nint)values[i].String.Value);
-            _choices[DialogueDictionary.ToPureAlphanumericKey(english)] = Translate(english, ownQuestOnly: i >= FirstAnswer);
+            _choices[(args.AddonName, DialogueDictionary.ToPureAlphanumericKey(english))] = Translate(english, ownQuestOnly: i >= ChoiceAddons[args.AddonName]);
         }
     }
 
-    private void OnChoicesGone(AddonEvent type, AddonArgs args) => _choices.Clear();
+    private void OnChoicesGone(AddonEvent type, AddonArgs args) => Forget(args.AddonName);
+
+    private void Forget(string addon)
+    {
+        foreach (var choice in _choices.Keys.Where(choice => choice.Addon == addon).ToList()) _choices.Remove(choice);
+    }
 
     /// <param name="ownQuestOnly">
     /// For what the player answers. Another quest's Thai can have another meaning or the voice of whoever says it there
@@ -167,10 +189,11 @@ public sealed class TalkHook : IDisposable
         if (displayEn.Length == 0) return [];
 
         var quests = _quests.Current();
+        if (ownQuestOnly && quests.Count == 0) return []; // the game also asks about teleports, trades and the like
         _log.Information($"[MSQ-Thai] Lookup '{Clip(displayEn)}' in quest [{string.Join(", ", quests)}]");
 
         // ── Unified Search ───────────────────
-        if (_dictionary.Find(player.WithPlaceholders(displayEn), quests) is { } found && (found.Quest != null || !ownQuestOnly))
+        if (Find(player, displayEn, quests) is { } found && (found.Quest != null || !ownQuestOnly))
         {
             _log.Information($"[MSQ-Thai] HIT from {(found.Quest is { } quest ? $"quest {quest}" : "any quest")}");
             return ThaiShaper.Words(ThaiWordSegmenter.Segment(SanitizeThai(player.FromPlaceholders(found.Thai))));
@@ -178,6 +201,19 @@ public sealed class TalkHook : IDisposable
 
         _log.Information($"[MSQ-Thai] MISS");
         return [];
+    }
+
+    private (string Thai, uint? Quest)? Find(PlayerName player, string english, IReadOnlyList<uint> quests)
+    {
+        if (_dictionary.Find(player.WithPlaceholders(english), quests) is { } found)
+            return (found.Thai.Replace(TypedNumber, string.Empty), found.Quest); // nothing typed yet
+
+        // No translation can have the number itself, so look for the line without it.
+        var number = Number.Match(english);
+        return number.Success
+            && _dictionary.Find(player.WithPlaceholders(english.Remove(number.Index, number.Length)), quests) is { } open
+            && open.Thai.Contains(TypedNumber)
+                ? (open.Thai.Replace(TypedNumber, number.Value), open.Quest) : null;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
